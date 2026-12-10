@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ApexStra – Pit Wall</title>
+<meta name="claude:search" content="ApexStra is a dark-mode motorsport pit-wall telemetry app for kart racing. Log lap times for your kart and up to five rivals, see a live leaderboard, pace and gap charts, simulate pit stop strategy with a what-if slider, and keep engineer notes. Similar to race strategy and timing screens.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/prop-types@15.8.1/prop-types.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-is@18.3.1/umd/react-is.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide-react@0.383.0/dist/umd/lucide-react.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{background:#09090b;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{background:#09090b;color:#e4e4e7;font-family:ui-sans-serif,system-ui,sans-serif;margin:0}
+.num{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+.grid-bg{background-image:linear-gradient(#18181b 1px,transparent 1px),linear-gradient(90deg,#18181b 1px,transparent 1px);background-size:32px 32px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const {useState,useEffect,useMemo}=React, R=Recharts, html=htm.bind(React.createElement), LI=window.LucideReact||{};
+const Ic=({n,s=15})=>LI[n]?React.createElement(LI[n],{size:s}):null;
+const COLORS=['#22d3ee','#34d399','#fbbf24','#f472b6','#a78bfa','#fb923c'];
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const sd=a=>{if(a.length<2)return 0;const m=sum(a)/a.length;return Math.sqrt(sum(a.map(x=>(x-m)**2))/(a.length-1))};
+const parse=s=>{s=String(s).trim().replace(',','.');const m=s.match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/);if(m){const c=+m[2];return c<60?+m[1]*60+c:NaN}return /^\d+(\.\d+)?$/.test(s)?+s:NaN};
+const fmt=t=>{if(!isFinite(t))return '--';t=Math.round(t*1000)/1000;const m=Math.floor(t/60);return m+':'+(t-m*60).toFixed(3).padStart(6,'0')};
+const gp=t=>(t>=0?'+':'-')+Math.abs(t).toFixed(3)+'s';
+const best3=a=>a.length?sum([...a].sort((x,y)=>x-y).slice(0,3))/Math.min(3,a.length):50;
+const elapsed=(f,dg,pits,lap,loss)=>{let t=0,age=0;for(let l=1;l<=lap;l++){t+=f+dg*age;age++;if(pits.includes(l)){t+=loss;age=0}}return t};
+const evenPits=(L,n)=>Array.from({length:n},(_,k)=>Math.round(L*(k+1)/(n+1))).filter(l=>l>=1&&l<L);
+const slidePits=(L,n,P)=>[P,...Array.from({length:Math.max(0,n-1)},(_,k)=>P+Math.round((L-P)*(k+1)/n))].filter(l=>l<L);
+const TAGS=['Traffic','Tire Drop-off','Kart Overheating','Fast Sector','Track Limits','Yellow Flag'];
+
+function sample(){
+  let s=7;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+  const ds=[['My Kart',48.9],['Rossi #7',48.6],['Tanaka #22',49.1],['Meyer #14',49.35],['Silva #3',48.8],['Okafor #9',49.7]];
+  const drivers=ds.map((d,i)=>({id:i?'c'+i:'me',name:d[0],color:COLORS[i]})),laps={};
+  ds.forEach((d,i)=>{laps[drivers[i].id]=Array.from({length:14},(_,l)=>+(d[1]+(l==0?1.9:0)+0.045*l*(i?0.8:1.3)-(i==0&&l==9?0.55:0)+(rnd()-.5)*0.7).toFixed(3))});
+  return{drivers,laps,
+    notes:[{id:1,lap:4,tag:'Traffic',text:'Stuck behind #14 through the hairpin'},{id:2,lap:9,tag:'Fast Sector',text:'Clean S2, new PB'},{id:3,lap:12,tag:'Tire Drop-off',text:'Rear getting loose on exit'}],
+    strat:{mode:'laps',total:'30',pitLoss:'22',deg:'0.045',mand:'1',pitLap:'15'}};
+}
+const load=()=>{try{const r=JSON.parse(localStorage.getItem('apexstra_v1'));if(r&&r.drivers)return r}catch(e){}return sample()};
+
+const inp='bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-sm focus:border-cyan-400 outline-none w-full';
+const btn='inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-sm font-medium border transition-colors ';
+const bC=btn+'bg-cyan-500/10 border-cyan-500/50 text-cyan-300 hover:bg-cyan-500/20';
+const bG=btn+'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700';
+const Card=({title,icon,children,cls=''})=>html`<section className=${'rounded-lg border border-zinc-800 bg-zinc-900/70 p-4 '+cls}><h2 className="flex items-center gap-2 text-xs uppercase tracking-widest text-cyan-400 mb-3"><${Ic} n=${icon}/>${title}</h2>${children}</section>`;
+const Lbl=({t,children})=>html`<label className="block text-xs text-zinc-400">${t}<div className="mt-1">${children}</div></label>`;
+const tip={contentStyle:{background:'#18181b',border:'1px solid #3f3f46',fontSize:12},labelStyle:{color:'#a1a1aa'}};
+
+function standings(drivers,laps){
+  const rows=drivers.map(d=>{const a=laps[d.id]||[];return{...d,a,n:a.length,tot:sum(a),last:a[a.length-1],pb:a.length?Math.min(...a):NaN,sd:sd(a)}});
+  rows.sort((x,y)=>y.n-x.n||x.tot-y.tot);
+  const gap=(r,o)=>o.n===r.n?gp(r.tot-o.tot):'+'+(o.n-r.n)+'L';
+  rows.forEach((r,i)=>{r.pos=i+1;r.gl=i?gap(r,rows[0]):'LEADER';r.ga=i?gap(r,rows[i-1]):'—'});
+  return rows;
+}
+
+function Tracker({S,set}){
+  const [k,setK]=useState('me'),[v,setV]=useState(''),[err,setErr]=useState('');
+  const rows=useMemo(()=>standings(S.drivers,S.laps),[S]);
+  const all=rows.filter(r=>r.n).map(r=>r.pb),gbest=all.length?Math.min(...all):NaN;
+  const log=e=>{e.preventDefault();const t=parse(v);if(!isFinite(t)||t<=0||t>600){setErr('Use MM:SS.ms, e.g. 0:48.732');return}
+    setErr('');set({...S,laps:{...S.laps,[k]:[...(S.laps[k]||[]),Math.round(t*1000)/1000]}});setV('')};
+  const undo=()=>set({...S,laps:{...S.laps,[k]:(S.laps[k]||[]).slice(0,-1)}});
+  const upd=(id,p)=>set({...S,drivers:S.drivers.map(d=>d.id===id?{...d,...p}:d)});
+  const add=()=>{const id='c'+Date.now();set({...S,drivers:[...S.drivers,{id,name:'Rival #'+S.drivers.length,color:COLORS[S.drivers.length%6]}],laps:{...S.laps,[id]:[]}})};
+  const rm=id=>{const l={...S.laps};delete l[id];set({...S,drivers:S.drivers.filter(d=>d.id!==id),laps:l})};
+  const cell=(t,pb)=>t===gbest?'text-fuchsia-400 font-bold':t===pb?'text-emerald-400':'';
+  return html`<div className="space-y-4">
+  <${Card} title="Quick lap entry" icon="Timer">
+    <form onSubmit=${log} className="flex flex-wrap items-end gap-3">
+      <div className="w-44"><${Lbl} t="Kart"><select className=${inp} value=${k} onChange=${e=>setK(e.target.value)}>${S.drivers.map(d=>html`<option key=${d.id} value=${d.id}>${d.name}</option>`)}</select><//></div>
+      <div className="w-44"><${Lbl} t="Lap time (MM:SS.ms)"><input className=${inp+' num'} placeholder="0:48.732" value=${v} onChange=${e=>setV(e.target.value)}/><//></div>
+      <button className=${bC}><${Ic} n="Plus"/>Log lap ${(S.laps[k]||[]).length+1}</button>
+      <button type="button" onClick=${undo} className=${bG}><${Ic} n="Undo2"/>Undo last</button>
+      ${err&&html`<span className="text-amber-400 text-sm">${err}</span>`}
+    </form>
+  <//>
+  <${Card} title="Live leaderboard" icon="Flag">
+    <div className="overflow-x-auto"><table className="w-full text-sm num">
+      <thead><tr className="text-left text-xs text-zinc-500 uppercase"><th className="py-1 pr-2">P</th><th>Kart</th><th>Laps</th><th>Last</th><th>Best</th><th>σ Consist.</th><th>Gap leader</th><th>Gap ahead</th></tr></thead>
+      <tbody>${rows.map(r=>html`<tr key=${r.id} className=${'border-t border-zinc-800 '+(r.id==='me'?'bg-cyan-500/5':'')}>
+        <td className="py-1.5 pr-2 font-bold text-amber-400">${r.pos}</td>
+        <td><span className="inline-block w-2 h-2 rounded-full mr-2" style=${{background:r.color}}></span>${r.name}</td>
+        <td>${r.n}</td><td className=${cell(r.last,r.pb)}>${fmt(r.last)}</td>
+        <td className=${r.pb===gbest?'text-fuchsia-400 font-bold':'text-emerald-400'}>${fmt(r.pb)}</td>
+        <td>${r.n>1?r.sd.toFixed(3):'--'}</td><td className="text-cyan-300">${r.gl}</td><td>${r.ga}</td></tr>`)}</tbody>
+    </table></div>
+    <p className="text-xs text-zinc-500 mt-2"><span className="text-fuchsia-400">Purple</span> = overall fastest · <span className="text-emerald-400">Green</span> = personal best · σ = lap-time standard deviation (lower is steadier)</p>
+  <//>
+  <${Card} title="Roster (you + up to 5 rivals)" icon="Users">
+    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">${S.drivers.map(d=>html`<div key=${d.id} className="flex gap-2 items-center">
+      <input type="color" value=${d.color} onChange=${e=>upd(d.id,{color:e.target.value})} className="w-8 h-8 bg-transparent border-0"/>
+      <input className=${inp} value=${d.name} onChange=${e=>upd(d.id,{name:e.target.value})}/>
+      ${d.id!=='me'&&html`<button className=${bG} onClick=${()=>rm(d.id)} title="Remove"><${Ic} n="X"/></button>`}</div>`)}</div>
+    ${S.drivers.length<6&&html`<button className=${bG+' mt-3'} onClick=${add}><${Ic} n="UserPlus"/>Add competitor</button>`}
+  <//></div>`;
+}
+
+function Telemetry({S,set}){
+  const [sel,setSel]=useState(()=>S.drivers.map(d=>d.id)),[csv,setCsv]=useState(''),[msg,setMsg]=useState('');
+  const ids=S.drivers.filter(d=>sel.includes(d.id)||d.id==='me');
+  const maxN=Math.max(0,...S.drivers.map(d=>(S.laps[d.id]||[]).length));
+  const pace=Array.from({length:maxN},(_,i)=>{const o={lap:i+1};S.drivers.forEach(d=>{const t=(S.laps[d.id]||[])[i];if(t!=null)o[d.id]=t});return o});
+  const cum={};S.drivers.forEach(d=>{let c=0;cum[d.id]=(S.laps[d.id]||[]).map(t=>c+=t)});
+  const gapD=Array.from({length:maxN},(_,i)=>{const have=S.drivers.filter(d=>cum[d.id][i]!=null);const m=Math.min(...have.map(d=>cum[d.id][i]));const o={lap:i+1};have.forEach(d=>o[d.id]=+(cum[d.id][i]-m).toFixed(3));return o});
+  const exp=()=>{const L=['kart,lap,time'];S.drivers.forEach(d=>(S.laps[d.id]||[]).forEach((t,i)=>L.push(d.name.replace(/,/g,' ')+','+(i+1)+','+fmt(t))));const txt=L.join('\n');setCsv(txt);
+    try{navigator.clipboard.writeText(txt)}catch(e){}
+    try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));a.download='apexstra_session.csv';a.click()}catch(e){}
+    setMsg('Exported: copied to clipboard and shown below.')};
+  const imp=()=>{const g={},order=[];csv.split(/\r?\n/).forEach(l=>{const p=l.split(',').map(x=>x.trim());if(p.length<3)return;const t=parse(p[2]),n=+p[1];if(!isFinite(t)||!n)return;if(!g[p[0]]){g[p[0]]=[];order.push(p[0])}g[p[0]].push([n,t])});
+    if(!order.length){setMsg('No valid rows. Expected: kart,lap,time');return}
+    const drivers=order.slice(0,6).map((n,i)=>({id:i?'c'+i:'me',name:n,color:COLORS[i]})),laps={};
+    drivers.forEach(d=>laps[d.id]=g[d.name].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
+    set({...S,drivers,laps});setSel(drivers.map(d=>d.id));setMsg('Imported '+drivers.length+' karts. First kart in the file becomes My Kart.')};
+  const chart=(data,yfmt,title,icon)=>html`<${Card} title=${title} icon=${icon}><div style=${{height:290}}><${R.ResponsiveContainer} width="100%" height="100%"><${R.LineChart} data=${data} margin=${{left:0,right:12,top:5,bottom:0}}>
+    <${R.CartesianGrid} stroke="#27272a"/><${R.XAxis} dataKey="lap" stroke="#71717a" fontSize=${11}/><${R.YAxis} stroke="#71717a" fontSize=${11} domain=${['auto','auto']} tickFormatter=${yfmt} width=${52}/>
+    <${R.Tooltip} ...${tip} formatter=${(v,n)=>[yfmt(v),(S.drivers.find(d=>d.id===n)||{}).name]}/>
+    ${ids.map(d=>html`<${R.Line} key=${d.id} type="monotone" dataKey=${d.id} stroke=${d.color} strokeWidth=${d.id==='me'?3:1.8} dot=${false} connectNulls/>`)}
+    <//><//></div><//>`;
+  return html`<div className="space-y-4">
+  <${Card} title="Compare karts" icon="Eye"><div className="flex flex-wrap gap-2">${S.drivers.map(d=>{const on=ids.includes(d);return html`<button key=${d.id} disabled=${d.id==='me'} onClick=${()=>setSel(on?sel.filter(x=>x!==d.id):[...sel,d.id])} className=${'px-3 py-1 rounded-full text-xs border '+(on?'text-zinc-100':'text-zinc-500 border-zinc-700')} style=${on?{borderColor:d.color,background:d.color+'22'}:{}}>${d.name}</button>`})}</div><//>
+  ${chart(pace,v=>fmt(v),'Lap-by-lap pace','Activity')}
+  ${chart(gapD,v=>v.toFixed(1)+'s','Gap to leader (cumulative) — falling line = catching up','TrendingDown')}
+  <${Card} title="CSV import / export" icon="FileSpreadsheet">
+    <div className="flex flex-wrap gap-2 mb-2"><button className=${bC} onClick=${exp}><${Ic} n="Download"/>Export</button><button className=${bC} onClick=${imp}><${Ic} n="Upload"/>Import from box</button>
+    <label className=${bG+' cursor-pointer'}><${Ic} n="FileUp"/>Load .csv file<input type="file" accept=".csv,text/csv" className="hidden" onChange=${e=>{const f=e.target.files[0];if(f){const r=new FileReader();r.onload=()=>setCsv(r.result);r.readAsText(f)}}}/></label></div>
+    <textarea className=${inp+' num h-32'} placeholder=${'kart,lap,time\nMy Kart,1,0:50.812'} value=${csv} onChange=${e=>setCsv(e.target.value)}></textarea>
+    ${msg&&html`<p className="text-xs text-emerald-400 mt-1">${msg}</p>`}
+  <//></div>`;
+}
+
+function useSim(S){
+  const st=S.strat,N=k=>parseFloat(st[k])||0,loss=N('pitLoss'),dg=N('deg'),mand=Math.max(0,Math.round(N('mand')));
+  const me=S.laps.me||[],fMe=best3(me);
+  const L=st.mode==='laps'?Math.max(2,Math.round(N('total'))):Math.max(2,Math.round(N('total')*60/((me.length?sum(me)/me.length:fMe)+(dg*L0(N('total'))))));
+  function L0(m){return 3}
+  const others=S.drivers.filter(d=>d.id!=='me'&&(S.laps[d.id]||[]).length).map(d=>({...d,f:best3(S.laps[d.id]),pits:evenPits(L,mand)}));
+  others.forEach(o=>o.T=elapsed(o.f,dg,o.pits,L,loss));
+  const opts=[0,1,2,3].map(x=>mand+x).map(n=>{const pits=evenPits(L,n),T=elapsed(fMe,dg,pits,L,loss);return{n,pits,T,pos:1+others.filter(o=>o.T<T).length}});
+  const rec=opts.reduce((a,b)=>b.T<a.T?b:a);
+  const n1=Math.max(1,mand),P=Math.min(L-1,Math.max(1,Math.round(N('pitLap'))));
+  const pits=slidePits(L,n1,P),T=elapsed(fMe,dg,pits,L,loss),myE=elapsed(fMe,dg,pits,P,loss);
+  const at=others.map(o=>({...o,E:elapsed(o.f,dg,o.pits,P,loss)})).sort((a,b)=>a.E-b.E);
+  const rejoin=1+at.filter(o=>o.E<myE).length,ahead=[...at].reverse().find(o=>o.E<myE),behind=at.find(o=>o.E>myE);
+  return{L,loss,dg,mand,fMe,others,opts,rec,P,pits,T,myE,at,rejoin,ahead,behind,fpos:1+others.filter(o=>o.T<T).length,n1};
+}
+
+function Strategy({S,set}){
+  const m=useSim(S),st=S.strat,u=(k,v)=>set({...S,strat:{...st,[k]:v}});
+  const F=(k,t,step)=>html`<${Lbl} t=${t}><input type="number" step=${step} min="0" className=${inp+' num'} value=${st[k]} onChange=${e=>u(k,e.target.value)}/><//>`;
+  const tr=(g)=>Math.abs(g)<1.5;
+  return html`<div className="space-y-4">
+  <${Card} title="Race parameters" icon="SlidersHorizontal"><div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+    <${Lbl} t="Race length by"><select className=${inp} value=${st.mode} onChange=${e=>u('mode',e.target.value)}><option value="laps">Laps</option><option value="min">Minutes</option></select><//>
+    ${F('total',st.mode==='laps'?'Total race laps':'Race minutes','1')}${F('pitLoss','Pit stop time loss (s)','0.5')}${F('deg','Degradation (s lost / lap)','0.005')}${F('mand','Mandatory pit stops','1')}
+  </div><p className="text-xs text-zinc-500 mt-2">Model: lap time = fresh pace (avg of best 3 laps) + degradation × laps since last stop. Rivals are modelled the same way with the mandatory stops evenly spaced. Race distance: <b className="text-zinc-300">${m.L} laps</b>.</p><//>
+  <div className="grid lg:grid-cols-2 gap-4">
+  <${Card} title="Optimal strategy recommendation" icon="Trophy" cls="border-emerald-500/40">
+    <div className="grid grid-cols-3 gap-3 text-center num">
+      <div><div className="text-xs text-zinc-500">STOPS</div><div className="text-2xl text-emerald-400">${m.rec.n}</div></div>
+      <div><div className="text-xs text-zinc-500">FINISH</div><div className="text-2xl text-amber-400">P${m.rec.pos}</div></div>
+      <div><div className="text-xs text-zinc-500">RACE TIME</div><div className="text-lg text-cyan-300">${fmt(m.rec.T)}</div></div></div>
+    <p className="text-sm mt-3">${m.rec.n?html`Pit at end of lap <b className="text-emerald-400 num">${m.rec.pits.join(', ')}</b> — equal stints minimise the quadratic tire-wear loss.`:'No stop is fastest: degradation is cheaper than the pit loss.'}</p>
+    <table className="w-full text-xs num mt-3"><thead><tr className="text-zinc-500 text-left"><th>Stops</th><th>Pit laps</th><th>Race time</th><th>Δ best</th><th>Pos</th></tr></thead><tbody>
+    ${m.opts.map(o=>html`<tr key=${o.n} className=${o.n===m.rec.n?'text-emerald-400':'text-zinc-400'}><td>${o.n}</td><td>${o.pits.join(', ')||'—'}</td><td>${fmt(o.T)}</td><td>${gp(o.T-m.rec.T)}</td><td>P${o.pos}</td></tr>`)}</tbody></table>
+  <//>
+  <${Card} title="What-if pit window" icon="Gauge">
+    <div className="flex items-center gap-3"><span className="text-xs text-zinc-400">Pit end of lap</span><b className="num text-cyan-300 text-xl">${m.P}</b>
+    <input type="range" min="1" max=${m.L-1} value=${m.P} onChange=${e=>u('pitLap',e.target.value)} className="flex-1 accent-cyan-400"/></div>
+    ${m.mand>1&&html`<p className="text-xs text-zinc-500">Slider sets stop 1; remaining stops are spaced evenly.</p>`}
+    <div className="mt-3 grid grid-cols-2 gap-3 num text-center"><div className="bg-zinc-950 rounded p-2"><div className="text-xs text-zinc-500">REJOIN</div><div className="text-xl text-amber-400">P${m.rejoin}</div></div>
+    <div className="bg-zinc-950 rounded p-2"><div className="text-xs text-zinc-500">FINISH · TIME</div><div className="text-sm"><span className="text-amber-400 text-xl">P${m.fpos}</span> ${fmt(m.T)}</div></div></div>
+    <p className="text-sm mt-3">${m.ahead?html`Rejoin <b className="num text-cyan-300">${(m.myE-m.ahead.E).toFixed(2)}s</b> behind ${m.ahead.name}`:'Rejoin in clear air at the front'}${m.behind?html`, <b className="num text-cyan-300">${(m.behind.E-m.myE).toFixed(2)}s</b> ahead of ${m.behind.name}.`:'.'}
+    ${(m.ahead&&tr(m.myE-m.ahead.E))||(m.behind&&tr(m.behind.E-m.myE))?html` <span className="text-amber-400">⚠ Traffic: within 1.5s of another kart.</span>`:html` <span className="text-emerald-400">Clean window.</span>`}</p>
+    <p className="text-xs text-zinc-400 mt-1 num">Δ vs optimal: ${gp(m.T-m.rec.T)}</p>
+  <//></div>
+  <${Card} title="Rivals at your rejoin point" icon="Swords"><div className="overflow-x-auto"><table className="w-full text-sm num"><thead><tr className="text-xs text-zinc-500 text-left uppercase"><th>Kart</th><th>Their pit</th><th>Gap at rejoin</th><th>Finish Δ</th><th>Verdict</th></tr></thead><tbody>
+    ${m.at.map(o=>{const d=o.T-m.T,them=o.pits[0]||999,w=d>0;return html`<tr key=${o.id} className="border-t border-zinc-800"><td><span className="inline-block w-2 h-2 rounded-full mr-2" style=${{background:o.color}}></span>${o.name}</td>
+    <td>${o.pits.join(', ')||'none'}</td><td>${gp(m.myE-o.E)}</td><td className=${w?'text-emerald-400':'text-rose-400'}>${gp(-d)}</td>
+    <td>${w?html`<span className="text-emerald-400">${them>m.P?'Undercut ✓':'Overcut ✓'}</span>`:html`<span className="text-rose-400">Loses to ${them>m.P?'their later stop':'their earlier stop'}</span>`}</td></tr>`})}</tbody></table></div><//></div>`;
+}
+
+function Notes({S,set}){
+  const cur=Math.max(1,(S.laps.me||[]).length);
+  const [lap,setLap]=useState(cur),[tag,setTag]=useState(TAGS[0]),[txt,setTxt]=useState('');
+  const m=useSim(S),add=()=>set({...S,notes:[...S.notes,{id:Date.now(),lap:+lap||cur,tag,text:txt}]}),setTxt0=()=>setTxt('');
+  const bounds=[0,...m.rec.pits,m.L];
+  return html`<div className="grid lg:grid-cols-2 gap-4">
+  <${Card} title="Engineer scratchpad" icon="NotebookPen">
+    <div className="flex gap-2 flex-wrap mb-3">${TAGS.map(t=>html`<button key=${t} onClick=${()=>setTag(t)} className=${'px-3 py-1 rounded-full text-xs border '+(tag===t?'border-amber-400 bg-amber-400/15 text-amber-300':'border-zinc-700 text-zinc-400')}>${t}</button>`)}</div>
+    <div className="flex gap-2 items-end"><div className="w-24"><${Lbl} t="Lap #"><input type="number" min="1" className=${inp+' num'} value=${lap} onChange=${e=>setLap(e.target.value)}/><//></div>
+    <div className="flex-1"><${Lbl} t=${'Note ('+tag+')'}><input className=${inp} value=${txt} onChange=${e=>setTxt(e.target.value)} placeholder="Optional detail"/><//></div>
+    <button className=${bC} onClick=${()=>{add();setTxt0()}}><${Ic} n="Plus"/>Add</button></div>
+    <ul className="mt-4 space-y-2">${[...S.notes].sort((a,b)=>a.lap-b.lap).map(n=>html`<li key=${n.id} className="flex items-center gap-3 text-sm border-t border-zinc-800 pt-2"><span className="num text-cyan-300 w-14">L${n.lap}</span><span className="text-amber-300 text-xs border border-amber-400/40 rounded px-2">${n.tag}</span><span className="flex-1 text-zinc-300">${n.text}</span>
+    <button onClick=${()=>set({...S,notes:S.notes.filter(x=>x.id!==n.id)})} className="text-zinc-500 hover:text-rose-400"><${Ic} n="Trash2"/></button></li>`)}${!S.notes.length&&html`<li className="text-zinc-500 text-sm">No notes yet.</li>`}</ul>
+  <//>
+  <${Card} title="Stint planner (from optimal strategy)" icon="CalendarRange">
+    <table className="w-full text-sm num"><thead><tr className="text-xs text-zinc-500 text-left uppercase"><th>Stint</th><th>Laps</th><th>Length</th><th>Pace start → end</th><th>Notes</th></tr></thead><tbody>
+    ${bounds.slice(1).map((e,i)=>{const s=bounds[i]+1,len=e-bounds[i];return html`<tr key=${i} className="border-t border-zinc-800"><td className="text-emerald-400">${i+1}</td><td>${s}–${e}</td><td>${len}</td><td>${fmt(m.fMe)} → ${fmt(m.fMe+m.dg*(len-1))}</td><td className="text-amber-300 text-xs">${S.notes.filter(n=>n.lap>=s&&n.lap<=e).map(n=>n.tag).join(', ')}</td></tr>`})}</tbody></table>
+    <p className="text-xs text-zinc-500 mt-3">Pit loss of ${m.loss}s applies between stints. Tags you log appear against the stint they fall in.</p>
+  <//></div>`;
+}
+
+function App(){
+  const [S,setS]=useState(load),[tab,setTab]=useState('t');
+  useEffect(()=>{try{localStorage.setItem('apexstra_v1',JSON.stringify(S))}catch(e){}},[S]);
+  const tabs=[['t','Leaderboard','Flag'],['v','Telemetry','Activity'],['s','Strategy','Gauge'],['n','Notes & Stints','NotebookPen']];
+  const rows=standings(S.drivers,S.laps),me=rows.find(r=>r.id==='me');
+  return html`<div className="min-h-screen grid-bg"><div className="max-w-6xl mx-auto p-3 sm:p-5">
+  <header className="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div><h1 className="text-2xl font-black tracking-tight"><span className="text-cyan-400">APEX</span><span className="text-zinc-100">STRA</span></h1><p className="text-xs text-zinc-500 uppercase tracking-widest">Pit-wall telemetry</p></div>
+    <div className="num text-sm flex items-center gap-4"><span className="text-amber-400">P${me?me.pos:'-'}</span><span className="text-emerald-400">${me?fmt(me.pb):'--'}</span><span className="text-zinc-500">LAP ${me?me.n:0}</span></div>
+    <div className="flex gap-2"><button className=${bG} onClick=${()=>setS(sample())}><${Ic} n="RotateCcw"/>Sample data</button>
+    <button className=${bG} onClick=${()=>setS({...S,laps:Object.fromEntries(S.drivers.map(d=>[d.id,[]])),notes:[]})}><${Ic} n="Eraser"/>Clear all</button></div></header>
+  <nav className="flex gap-1 overflow-x-auto mb-4 border-b border-zinc-800">${tabs.map(([k,l,i])=>html`<button key=${k} onClick=${()=>setTab(k)} className=${'flex items-center gap-2 px-4 py-2 text-sm whitespace-nowrap border-b-2 '+(tab===k?'border-cyan-400 text-cyan-300':'border-transparent text-zinc-500 hover:text-zinc-300')}><${Ic} n=${i}/>${l}</button>`)}</nav>
+  ${tab==='t'&&html`<${Tracker} S=${S} set=${setS}/>`}${tab==='v'&&html`<${Telemetry} S=${S} set=${setS}/>`}${tab==='s'&&html`<${Strategy} S=${S} set=${setS}/>`}${tab==='n'&&html`<${Notes} S=${S} set=${setS}/>`}
+  </div></div>`;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
