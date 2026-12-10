@@ -6,12 +6,16 @@
 <meta name="claude:search" content="ApexStra is a dark-mode motorsport pit-wall telemetry app for kart racing. Log lap times for your kart and up to five rivals, see a live leaderboard, pace and gap charts, simulate pit stop strategy with a what-if slider, and keep engineer notes. Similar to race strategy and timing screens.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<script>
+window.addEventListener('error',function(e){var t=e.target;var m=(t&&t.src)?'Failed to load script: '+t.src:'JS error: '+e.message;var d=document.getElementById('diag');if(!d){d=document.createElement('pre');d.id='diag';d.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#450a0a;color:#fecaca;padding:10px;border-radius:6px;font:12px monospace;white-space:pre-wrap;max-height:40vh;overflow:auto';document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(d)});if(document.body)document.body.appendChild(d)}d.textContent+=m+'\n'},true);
+</script>
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/prop-types@15.8.1/prop-types.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-is@18.3.1/umd/react-is.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/recharts@2.12.7/umd/Recharts.js"></script>
+<script>window.react=window.React;</script>
 <script src="https://cdn.jsdelivr.net/npm/lucide-react@0.383.0/dist/umd/lucide-react.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
 <style>
@@ -25,7 +29,7 @@ body{background:#09090b;color:#e4e4e7;font-family:ui-sans-serif,system-ui,sans-s
 <body>
 <div id="root"></div>
 <script>
-const {useState,useEffect,useMemo}=React, R=Recharts, html=htm.bind(React.createElement), LI=window.LucideReact||{};
+const {useState,useEffect,useMemo}=React, R=window.Recharts||{}, html=htm.bind(React.createElement), LI=window.LucideReact||{};
 const Ic=({n,s=15})=>LI[n]?React.createElement(LI[n],{size:s}):null;
 const COLORS=['#22d3ee','#34d399','#fbbf24','#f472b6','#a78bfa','#fb923c'];
 const sum=a=>a.reduce((x,y)=>x+y,0);
@@ -124,7 +128,7 @@ function Telemetry({S,set}){
     const drivers=order.slice(0,6).map((n,i)=>({id:i?'c'+i:'me',name:n,color:COLORS[i]})),laps={};
     drivers.forEach(d=>laps[d.id]=g[d.name].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
     set({...S,drivers,laps});setSel(drivers.map(d=>d.id));setMsg('Imported '+drivers.length+' karts. First kart in the file becomes My Kart.')};
-  const chart=(data,yfmt,title,icon)=>html`<${Card} title=${title} icon=${icon}><div style=${{height:290}}><${R.ResponsiveContainer} width="100%" height="100%"><${R.LineChart} data=${data} margin=${{left:0,right:12,top:5,bottom:0}}>
+  const chart=(data,yfmt,title,icon)=>!R.LineChart?html`<${Card} title=${title} icon=${icon}><p className="text-amber-400 text-sm">Charts library failed to load (check internet connection or blockers).</p><//>`:html`<${Card} title=${title} icon=${icon}><div style=${{height:290}}><${R.ResponsiveContainer} width="100%" height="100%"><${R.LineChart} data=${data} margin=${{left:0,right:12,top:5,bottom:0}}>
     <${R.CartesianGrid} stroke="#27272a"/><${R.XAxis} dataKey="lap" stroke="#71717a" fontSize=${11}/><${R.YAxis} stroke="#71717a" fontSize=${11} domain=${['auto','auto']} tickFormatter=${yfmt} width=${52}/>
     <${R.Tooltip} ...${tip} formatter=${(v,n)=>[yfmt(v),(S.drivers.find(d=>d.id===n)||{}).name]}/>
     ${ids.map(d=>html`<${R.Line} key=${d.id} type="monotone" dataKey=${d.id} stroke=${d.color} strokeWidth=${d.id==='me'?3:1.8} dot=${false} connectNulls/>`)}
